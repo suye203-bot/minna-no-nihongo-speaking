@@ -140,18 +140,30 @@ function loadState(){
   return normalize({});
 }
 function normalize(s){
+  // No default lesson: lessons 1-25 are all open. An old saved lesson cap
+  // is ignored. pickedId/tab/duration remember the last selection; with no
+  // record pickedId stays null so the user chooses from the full catalog.
   return {
-    currentLesson: Math.min(25, Math.max(9, parseInt(s.currentLesson,10)||9)),
+    pickedId: ALL.some(function(x){return x.id===s.pickedId;}) ? s.pickedId : null,
+    tab: ["today","chunks","mistakes","records"].indexOf(s.tab)>=0 ? s.tab : "today",
     duration: [10,15,20].indexOf(s.duration)>=0 ? s.duration : 10,
-    mistakes: Array.isArray(s.mistakes)? s.mistakes : [],
-    sessions: Array.isArray(s.sessions)? s.sessions : []
+    // Imported JSON is untrusted: coerce every field before it can reach innerHTML.
+    mistakes: (Array.isArray(s.mistakes)? s.mistakes : []).filter(function(m){return m && typeof m==="object";}).map(function(m){
+      return {id:String(m.id||("m"+Math.random().toString(36).slice(2))), mine:String(m.mine||""),
+        natural:String(m.natural||""), note:String(m.note||""), mastered:!!m.mastered,
+        createdAt:String(m.createdAt||"")};
+    }),
+    sessions: (Array.isArray(s.sessions)? s.sessions : []).filter(function(x){return x && typeof x==="object";}).map(function(x){
+      var num=function(v){ var n=Number(v); return isFinite(n)? Math.max(0,Math.round(n)) : 0; };
+      return {date:String(x.date||""), scenarioId:String(x.scenarioId||""), name:String(x.name||"练习"),
+        steps:num(x.steps), minutes:num(x.minutes), duration:num(x.duration)};
+    })
   };
 }
 var state = loadState();
 function save(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){} }
 
-var tab = "today";
-var pickedId = null;
+var tab = state.tab; // restored from last visit
 var session = null; // {scenarioId, step, startedAt}
 var revealed = false;
 var step3Mode = "speak";
@@ -162,7 +174,7 @@ var chunkFilter = "all";
 var openChunk = null;
 
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
-function pool(){ return ALL.filter(function(s){ return s.lesson <= state.currentLesson; }); }
+function pool(){ return ALL.slice(); } // lessons 1-25, all open
 function byId(id){ for(var i=0;i<ALL.length;i++) if(ALL[i].id===id) return ALL[i]; return ALL[0]; }
 function todayStr(){ var d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function todayScenario(){
@@ -171,10 +183,10 @@ function todayScenario(){
   return p[((days % p.length)+p.length)%p.length];
 }
 function currentScenario(){
-  var p = pool();
-  if(pickedId && p.some(function(s){return s.id===pickedId;})) return byId(pickedId);
-  return todayScenario();
+  if(state.pickedId && ALL.some(function(s){return s.id===state.pickedId;})) return byId(state.pickedId);
+  return null; // nothing picked yet: show the full catalog to choose from
 }
+function pickScenario(id){ state.pickedId = id; save(); }
 
 var toastTimer = null;
 function toast(msg){
@@ -597,20 +609,40 @@ function renderKeepScroll(){
 function todayView(){
   var s = currentScenario(), t = todayScenario();
   var practiced = state.sessions.some(function(x){return x.date===todayStr();});
-  var hero = s.shadowing[0];
   var h = '<div class="stack">';
   h += '<p class="small" style="font-weight:700;margin:0"><span style="display:inline-block;width:10px;height:10px;transform:rotate(45deg);background:var(--kirari);box-shadow:inset 0 0 0 1.5px var(--ink);margin-right:8px"></span>'+
-    '《大家的日本语》第 1 册 · 第 1–'+state.currentLesson+' 课 · 开口练习</p>';
+    '《大家的日本语》第 1 册 · 第 1–25 课 · 开口练习</p>';
+  if(!s){
+    // First open (or no saved pick): no default lesson, choose from everything.
+    h += '<section class="hero">';
+    h += '<span class="diamond" style="width:120px;height:120px;right:-40px;top:-50px;opacity:.85"></span>';
+    h += '<span class="diamond" style="width:44px;height:44px;right:70px;bottom:-18px;opacity:.7"></span>';
+    h += '<span class="diamond" style="width:20px;height:20px;left:46%;top:14px;opacity:.8"></span>';
+    h += '<div class="row" style="position:relative;align-items:flex-start"><div style="flex:1;min-width:200px">';
+    h += '<p style="margin:0;font-size:14px;font-weight:600">第 1–25 课全部能练</p>';
+    h += '<h1>选一个开始练</h1>';
+    h += '<p>8 个日常场景和第 10–25 课口语包都在下面，点哪个练哪个。选好之后会记住，下次打开还是你选的那个。</p>';
+    h += '<p style="margin-top:10px"><span class="chip">今日推荐 · '+esc(t.nameZh)+'</span></p>';
+    h += '</div><div class="stamp">1–25 课<small>全部能练</small></div></div>';
+    h += '<div class="hero-line"><div class="small dim">不知道从哪开始？</div>';
+    h += '<p class="ja ja-big">'+esc(t.shadowing[0].ja)+'</p>';
+    h += '<div class="ja small dim">'+esc(t.shadowing[0].kana)+'</div><div class="small dim">'+esc(t.shadowing[0].zh)+'</div>';
+    h += '<div class="row" style="margin-top:10px">';
+    h += '<button class="btn btn-sm btn-yellow" data-action="pick-start" data-id="'+esc(t.id)+'">就练今日推荐</button>';
+    h += '<button class="btn btn-sm" data-action="goto-catalog">看 1–25 课目录</button></div></div>';
+    h += '</section>';
+  } else {
+  var hero = s.shadowing[0];
   h += '<section class="hero">';
   h += '<span class="diamond" style="width:120px;height:120px;right:-40px;top:-50px;opacity:.85"></span>';
   h += '<span class="diamond" style="width:44px;height:44px;right:70px;bottom:-18px;opacity:.7"></span>';
   h += '<span class="diamond" style="width:20px;height:20px;left:46%;top:14px;opacity:.8"></span>';
   h += '<div class="row" style="position:relative;align-items:flex-start"><div style="flex:1;min-width:200px">';
-  h += '<p style="margin:0;font-size:14px;font-weight:600">'+(s.id===t.id?"今日场景":"自选练习")+'</p>';
+  h += '<p style="margin:0;font-size:14px;font-weight:600">'+(s.id===t.id?"今日推荐":"自选练习")+'</p>';
   h += '<h1>'+esc(s.nameZh)+'<span class="ja name-ja">'+esc(s.nameJa)+'</span></h1>';
   h += '<p>'+esc(s.taglineZh)+'</p>';
   h += '<p style="margin-top:10px">'+s.focusZh.map(function(f){return '<span class="ja chip" style="margin:0 6px 6px 0">'+esc(f)+'</span>';}).join("")+'</p>';
-  h += '</div><div class="stamp">第'+state.currentLesson+'课<small>まで</small></div></div>';
+  h += '</div><div class="stamp">1–25 课<small>全部能练</small></div></div>';
   h += '<div class="hero-line"><div class="small dim">先念一句热热身</div>';
   h += '<p class="ja ja-big">'+esc(hero.ja)+'</p>';
   h += '<div class="ja small dim">'+esc(hero.kana)+'</div><div class="small dim">'+esc(hero.zh)+'</div>';
@@ -620,6 +652,7 @@ function todayView(){
   h += '<button class="btn btn-sm" data-action="copy" data-text="'+esc(hero.ja)+'">复制这句</button></div></div>';
   if(practiced) h += '<p>今天已经练过啦。再练一会儿也可以，歇着也行。</p>';
   h += '</section>';
+  }
 
   h += '<section class="card"><div class="row"><h3>今天练多久</h3><div class="spacer"></div>';
   h += '<div class="seg" role="group" aria-label="练习时长">'+[10,15,20].map(function(d){
@@ -629,36 +662,30 @@ function todayView(){
   STEP_NAMES.forEach(function(name,i){
     h += '<div class="step-row"><span class="step-num">'+(i+1)+'</span><span style="flex:1">'+name+'</span><span class="small dim">约 '+mins[i]+' 分钟</span></div>';
   });
-  h += '<button class="btn btn-yellow btn-big" data-action="start" style="margin-top:12px">开始开口练习</button>';
+  if(s) h += '<button class="btn btn-yellow btn-big" data-action="start" style="margin-top:12px">开始开口练习</button>';
+  else h += '<p class="small dim" style="text-align:center;margin:12px 0 0">先在下面选一个场景或课次，选好就能开始。</p>';
   h += '<p class="small dim" style="text-align:center;margin:10px 0 0">想起来才练就行，不用每天，也没有连续天数。</p></section>';
 
-  h += '<section><h3>换个练习</h3><p class="small dim" style="margin:4px 0 10px">第 1–'+state.currentLesson+' 课范围内，今日场景每天自动轮换，也可以自己选。</p><div class="grid">';
+  h += '<section><h3>换个练习</h3><p class="small dim" style="margin:4px 0 10px">8 个日常场景＋第 10–25 课口语包，全部能练。今日推荐每天在全部练习里轮换，也可以自己选；选的会记住。</p><div class="grid">';
   pool().forEach(function(x){
-    h += '<button class="pick'+(x.id===s.id?" on":"")+'" data-action="pick" data-id="'+esc(x.id)+'"><b>'+esc(x.nameZh)+
+    h += '<button class="pick'+(s && x.id===s.id?" on":"")+'" data-action="pick" data-id="'+esc(x.id)+'"><b>'+esc(x.nameZh)+
       (x.id===t.id?'<span class="today-tag">今日</span>':"")+'</b><span class="ja">'+esc(x.nameJa)+'</span></button>';
   });
   h += '</div></section>';
 
-  h += '<section class="card"><div class="row"><div style="flex:1;min-width:200px"><h3>我学到第几课</h3>'+
-    '<p class="small dim" style="line-height:1.65;margin:4px 0 0">现在停在第 '+state.currentLesson+' 课，日常练习只到这一课。以后学到哪课就调到哪课，练习范围跟着扩大。</p></div>';
-  h += '<select id="lesson-select" aria-label="我学到第几课">';
-  for(var n=9;n<=25;n++) h += '<option value="'+n+'"'+(n===state.currentLesson?" selected":"")+'>第 '+n+' 课</option>';
-  h += '</select></div></section>';
-
-  h += '<section><h3>第 1 册目录 · 1–25 课</h3><p class="small dim" style="margin:4px 0 10px">第 10–25 课每课有一套口语包（跟读 4 句、场景对话、句型块、即兴话题），学到哪课解锁哪课。</p><div class="stack" style="gap:8px">';
+  h += '<section id="catalog"><h3>第 1 册目录 · 1–25 课</h3><p class="small dim" style="margin:4px 0 10px">每一课都能点开练：第 1–9 课在日常场景里练（点开直接开始那个场景），第 10–25 课每课有一套口语包（跟读 4 句、场景对话、句型块、即兴话题）。</p><div class="stack" style="gap:8px">';
+  var lessonScene = {1:"chat",2:"shopping",3:"directions",4:"hotel",5:"transport",6:"restaurant",7:"cafe",8:"live",9:"cafe"};
   DATA.lessons.forEach(function(l){
-    var unlocked = l.n<=state.currentLesson;
     var pack = DATA.packs.filter(function(p){return p.lesson===l.n;})[0];
-    var inner = '<span class="lesson-num'+(unlocked?" done":"")+'">'+l.n+'</span>'+
+    var target = pack || byId(lessonScene[l.n]);
+    var inner = '<span class="lesson-num done">'+l.n+'</span>'+
       '<span style="flex:1;min-width:0"><span style="font-weight:600">第 '+l.n+' 课 · '+esc(l.titleZh)+'</span>'+
       '<span class="ja small dim" style="margin-left:8px">'+esc(l.titleJa)+'</span>'+
-      (l.n===state.currentLesson?'<span class="cur-tag">学到这里</span>':"")+
       '<span class="ja g" style="display:block">'+esc(l.grammarZh.join("　"))+'</span></span>'+
-      '<span class="small dim" style="flex-shrink:0">'+(pack?(unlocked?"练这课 ›":"还没学到"):(unlocked?"场景里练":""))+'</span>';
-    if(pack && unlocked) h += '<button class="lesson" data-action="pick-start" data-id="'+esc(pack.id)+'">'+inner+'</button>';
-    else h += '<div class="lesson" style="'+(unlocked?"":"opacity:.55")+'">'+inner+'</div>';
+      '<span class="small dim" style="flex-shrink:0">'+(pack?"练这课 ›":"「"+esc(target.nameZh)+"」里练 ›")+'</span>';
+    h += '<button class="lesson" data-action="pick-start" data-id="'+esc(target.id)+'">'+inner+'</button>';
   });
-  h += '</div><p class="small dim" style="margin-top:10px;line-height:1.65">例句都是原创的，只用当前课为止的句型。错题和记录存在这台设备的浏览器里，换设备可以在「记录」里导出 / 导入。</p></section>';
+  h += '</div><p class="small dim" style="margin-top:10px;line-height:1.65">例句都是原创的。错题、记录和上次选的练习存在这台设备的浏览器里，换设备可以在「记录」里导出 / 导入。</p></section>';
   h += '</div>';
   return h;
 }
@@ -753,7 +780,7 @@ function impromptuView(s){
 
 function chunksView(){
   var p=pool();
-  var h='<div class="stack"><div><h2>句型库</h2><p class="small dim" style="line-height:1.65;margin:6px 0 0">书面说法 → 口语整句块。不背单词，整句拿来就说。只显示第 1–'+state.currentLesson+' 课范围内的。</p></div>';
+  var h='<div class="stack"><div><h2>句型库</h2><p class="small dim" style="line-height:1.65;margin:6px 0 0">书面说法 → 口语整句块。不背单词，整句拿来就说。第 1–25 课全部都在这里。</p></div>';
   h += '<div class="row"><button class="btn btn-sm" data-action="chunk-filter" data-id="all" aria-pressed="'+(chunkFilter==="all")+'">全部</button>'+
     p.map(function(s){return '<button class="btn btn-sm" data-action="chunk-filter" data-id="'+esc(s.id)+'" aria-pressed="'+(chunkFilter===s.id)+'">'+esc(s.nameZh)+'</button>';}).join("")+'</div>';
   p.forEach(function(s){
@@ -811,10 +838,10 @@ function recordsView(){
     h += '<div class="stack" style="gap:8px">'+state.sessions.slice().reverse().map(function(x){
       return '<div class="card" style="padding:13px 16px"><div class="row"><b>'+esc(x.name||"练习")+'</b>'+
         '<span class="small dim">'+esc(x.date)+'</span><div class="spacer"></div>'+
-        '<span class="small dim">'+(x.steps>=3?"三步都练了":"练了 "+x.steps+" 步")+' · 约 '+x.minutes+' 分钟</span></div></div>';
+        '<span class="small dim">'+(x.steps>=3?"三步都练了":"练了 "+x.steps+" 步")+' · 约 '+esc(x.minutes)+' 分钟</span></div></div>';
     }).join("")+'</div>';
   }
-  h += '<section class="card"><h3>换设备 / 备份</h3><p class="small dim" style="line-height:1.65">错题、记录和当前课进度都在这台设备的浏览器里。导出一个 JSON 文件，在另一台设备导入，就能接着练。</p>'+
+  h += '<section class="card"><h3>换设备 / 备份</h3><p class="small dim" style="line-height:1.65">错题、记录、上次选的练习、时长和页签都在这台设备的浏览器里。导出一个 JSON 文件，在另一台设备导入，就能接着练。</p>'+
     '<div class="row"><button class="btn btn-sm btn-accent" data-action="export">导出 JSON</button>'+
     '<button class="btn btn-sm" data-action="import">导入 JSON</button></div></section>';
   h += '</div>';
@@ -848,7 +875,7 @@ function addMistake(mine, natural, note){
 function copyForRiku(sentence){
   sentence=(sentence||"").trim();
   if(!sentence){ toast("先把你说的那句填上"); return; }
-  copyText("riku，帮我把这句日语改成自然口语版（我学到《大家的日本语》第 1 册第 "+state.currentLesson+" 课，只用这一课为止的句型）：\n"+sentence,
+  copyText("riku，帮我把这句日语改成自然口语版（《大家的日本语》第 1 册第 1–25 课范围内）：\n"+sentence,
     "复制好啦，发给 riku 改吧");
 }
 
@@ -857,20 +884,13 @@ document.addEventListener("input", function(e){
   if(k) draft[k]=e.target.value;
 });
 document.addEventListener("change", function(e){
-  if(e.target.id==="lesson-select"){
-    state.currentLesson=parseInt(e.target.value,10)||9;
-    if(pickedId && !pool().some(function(s){return s.id===pickedId;})) pickedId=null;
-    save();
-    toast(state.currentLesson>9 ? "好，练习范围扩到第 "+state.currentLesson+" 课啦" : "好，先只练到第 9 课");
-    renderKeepScroll();
-  }
   if(e.target.id==="import-file" && e.target.files && e.target.files[0]){
     var file=e.target.files[0];
     file.text().then(function(text){
       try{
         var data=JSON.parse(text);
         if(!data || typeof data!=="object" || (!Array.isArray(data.mistakes) && !Array.isArray(data.sessions))) throw new Error("bad");
-        state=normalize(data); save(); pickedId=null; session=null;
+        state=normalize(data); save(); tab=state.tab; session=null;
         toast("导入好啦，接着练吧"); render();
       }catch(err){ toast("这个文件读不了，确认是导出的 JSON"); }
       e.target.value="";
@@ -880,13 +900,14 @@ document.addEventListener("change", function(e){
 document.addEventListener("click", function(e){
   var btn=e.target.closest("[data-action]"); if(!btn) return;
   var a=btn.getAttribute("data-action");
-  if(a==="tab"){ tab=btn.getAttribute("data-tab"); stopAudio(); render(); }
+  if(a==="tab"){ tab=btn.getAttribute("data-tab"); state.tab=tab; save(); stopAudio(); render(); }
   else if(a==="play"){ playLine(btn.getAttribute("data-id"), btn.getAttribute("data-ja"), false); }
   else if(a==="play-slow"){ playLine(btn.getAttribute("data-id"), btn.getAttribute("data-ja"), true); }
   else if(a==="copy"){ copyText(btn.getAttribute("data-text")); }
   else if(a==="duration"){ state.duration=parseInt(btn.getAttribute("data-d"),10); save(); renderKeepScroll(); }
-  else if(a==="pick"){ pickedId=btn.getAttribute("data-id"); renderKeepScroll(); window.scrollTo({top:0,behavior:"smooth"}); }
-  else if(a==="pick-start"){ pickedId=btn.getAttribute("data-id"); startSession(pickedId); }
+  else if(a==="pick"){ pickScenario(btn.getAttribute("data-id")); renderKeepScroll(); window.scrollTo({top:0,behavior:"smooth"}); }
+  else if(a==="pick-start"){ pickScenario(btn.getAttribute("data-id")); startSession(state.pickedId); }
+  else if(a==="goto-catalog"){ var c=document.getElementById("catalog"); if(c) c.scrollIntoView({behavior:"smooth"}); }
   else if(a==="start"){ startSession(currentScenario().id); }
   else if(a==="next-step"){
     stopAudio();
